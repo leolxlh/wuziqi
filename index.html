@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>五子棋 - Gomoku</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    display: flex; justify-content: center; align-items: center;
+    min-height: 100vh; font-family: 'Segoe UI', sans-serif;
+    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+    color: #fff;
+  }
+  .container { text-align: center; }
+  h1 { font-size: 2rem; margin-bottom: 8px; letter-spacing: 4px; }
+  .subtitle { color: #888; margin-bottom: 20px; font-size: 0.9rem; }
+  .game-wrapper {
+    display: inline-block; background: #dcb35c; padding: 20px;
+    border-radius: 12px; box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+  }
+  canvas {
+    display: block; cursor: pointer; border-radius: 4px;
+    background: #dcb35c;
+  }
+  .info-bar {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-top: 16px; padding: 0 4px;
+  }
+  .turn-indicator {
+    display: flex; align-items: center; gap: 10px;
+    font-size: 1.1rem; font-weight: 600;
+  }
+  .stone-preview {
+    display: inline-block; width: 24px; height: 24px;
+    border-radius: 50%; border: 1px solid rgba(255,255,255,0.3);
+    transition: background 0.2s;
+  }
+  .stone-preview.black { background: radial-gradient(circle at 35% 35%, #555, #111); }
+  .stone-preview.white { background: radial-gradient(circle at 35% 35%, #fff, #ccc); }
+  .controls { display: flex; gap: 10px; }
+  .btn {
+    padding: 8px 20px; border: none; border-radius: 6px;
+    font-size: 0.9rem; cursor: pointer; font-weight: 600;
+    transition: all 0.2s;
+  }
+  .btn-restart { background: #e74c3c; color: #fff; }
+  .btn-restart:hover { background: #c0392b; }
+  .btn-undo { background: #3498db; color: #fff; }
+  .btn-undo:hover { background: #2980b9; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  #status { margin-top: 12px; font-size: 1rem; min-height: 1.5em; color: #ddd; }
+  .winner-msg { color: #f1c40f; font-weight: bold; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>五子棋</h1>
+  <p class="subtitle">Gomoku · 黑白对弈</p>
+  <div class="game-wrapper">
+    <canvas id="board"></canvas>
+  </div>
+  <div class="info-bar">
+    <div class="turn-indicator">
+      <span>当前:</span>
+      <span class="stone-preview black" id="turnPreview"></span>
+      <span id="turnText">黑棋</span>
+    </div>
+    <div class="controls">
+      <button class="btn btn-undo" id="undoBtn">悔棋</button>
+      <button class="btn btn-restart" id="restartBtn">重新开始</button>
+    </div>
+  </div>
+  <div id="status"></div>
+</div>
+
+<script>
+(function() {
+  const BOARD_SIZE = 15;
+  const CELL_SIZE = 36;
+  const PADDING = 28;
+  const STONE_RADIUS = 15;
+  const canvas = document.getElementById('board');
+  const ctx = canvas.getContext('2d');
+  const size = CELL_SIZE * (BOARD_SIZE - 1) + PADDING * 2;
+  canvas.width = canvas.height = size;
+
+  let board = Array(BOARD_SIZE).fill().map(() => Array(BOARD_SIZE).fill(null));
+  let currentPlayer = 'black';
+  let gameOver = false;
+  let moveHistory = [];
+
+  const turnPreview = document.getElementById('turnPreview');
+  const turnText = document.getElementById('turnText');
+  const statusEl = document.getElementById('status');
+  const undoBtn = document.getElementById('undoBtn');
+  const restartBtn = document.getElementById('restartBtn');
+
+  function updateUI() {
+    turnPreview.className = 'stone-preview ' + currentPlayer;
+    turnText.textContent = currentPlayer === 'black' ? '黑棋' : '白棋';
+    undoBtn.disabled = moveHistory.length === 0 || gameOver;
+  }
+
+  function drawBoard() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Grid
+    ctx.strokeStyle = '#8b6914';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < BOARD_SIZE; i++) {
+      const x = PADDING + i * CELL_SIZE;
+      const y = PADDING + i * CELL_SIZE;
+      ctx.beginPath(); ctx.moveTo(PADDING, y); ctx.lineTo(PADDING + (BOARD_SIZE - 1) * CELL_SIZE, y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x, PADDING); ctx.lineTo(x, PADDING + (BOARD_SIZE - 1) * CELL_SIZE); ctx.stroke();
+    }
+
+    // Star points (天元 and 4 corners)
+    const stars = [[3,3], [3,11], [11,3], [11,11], [7,7]];
+    ctx.fillStyle = '#8b6914';
+    for (const [r, c] of stars) {
+      ctx.beginPath();
+      ctx.arc(PADDING + c * CELL_SIZE, PADDING + r * CELL_SIZE, 3, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+
+    // Stones
+    for (let r = 0; r < BOARD_SIZE; r++) {
+      for (let c = 0; c < BOARD_SIZE; c++) {
+        if (board[r][c]) {
+          const x = PADDING + c * CELL_SIZE;
+          const y = PADDING + r * CELL_SIZE;
+          drawStone(x, y, board[r][c]);
+        }
+      }
+    }
+  }
+
+  function drawStone(x, y, color) {
+    ctx.save();
+    // Shadow
+    ctx.beginPath();
+    ctx.arc(x + 2, y + 2, STONE_RADIUS, 0, 2 * Math.PI);
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fill();
+
+    // Stone
+    const grad = ctx.createRadialGradient(x - 4, y - 4, 2, x, y, STONE_RADIUS);
+    if (color === 'black') {
+      grad.addColorStop(0, '#555');
+      grad.addColorStop(1, '#111');
+    } else {
+      grad.addColorStop(0, '#fff');
+      grad.addColorStop(1, '#bbb');
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, STONE_RADIUS, 0, 2 * Math.PI);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = color === 'black' ? '#000' : '#999';
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function checkWin(row, col, player) {
+    const directions = [[0,1], [1,0], [1,1], [1,-1]];
+    for (const [dr, dc] of directions) {
+      let count = 1;
+      for (let dir = -1; dir <= 1; dir += 2) {
+        let r = row + dr * dir, c = col + dc * dir;
+        while (r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE && board[r][c] === player) {
+          count++;
+          r += dr * dir;
+          c += dc * dir;
+        }
+      }
+      if (count >= 5) return true;
+    }
+    return false;
+  }
+
+  function isBoardFull() {
+    return board.every(row => row.every(cell => cell !== null));
+  }
+
+  function placeStone(row, col) {
+    if (gameOver || board[row][col] !== null) return false;
+    board[row][col] = currentPlayer;
+    moveHistory.push({ row, col, player: currentPlayer });
+    drawBoard();
+
+    if (checkWin(row, col, currentPlayer)) {
+      gameOver = true;
+      const name = currentPlayer === 'black' ? '黑棋' : '白棋';
+      statusEl.innerHTML = '<span class="winner-msg">🎉 ' + name + ' 获胜！</span>';
+      updateUI();
+      return true;
+    }
+    if (isBoardFull()) {
+      gameOver = true;
+      statusEl.textContent = '平局！棋盘已满';
+      updateUI();
+      return true;
+    }
+    currentPlayer = currentPlayer === 'black' ? 'white' : 'black';
+    statusEl.textContent = '';
+    updateUI();
+    return true;
+  }
+
+  function undoMove() {
+    if (moveHistory.length === 0 || gameOver) return;
+    const last = moveHistory.pop();
+    board[last.row][last.col] = null;
+    currentPlayer = last.player;
+    statusEl.textContent = '';
+    drawBoard();
+    updateUI();
+  }
+
+  function restartGame() {
+    board = Array(BOARD_SIZE).fill().map(() => Array(BOARD_SIZE).fill(null));
+    currentPlayer = 'black';
+    gameOver = false;
+    moveHistory = [];
+    statusEl.textContent = '';
+    drawBoard();
+    updateUI();
+  }
+
+  function handleClick(e) {
+    if (gameOver) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const mx = (e.clientX - rect.left) * scaleX;
+    const my = (e.clientY - rect.top) * scaleY;
+    const col = Math.round((mx - PADDING) / CELL_SIZE);
+    const row = Math.round((my - PADDING) / CELL_SIZE);
+    if (row < 0 || row >= BOARD_SIZE || col < 0 || col >= BOARD_SIZE) return;
+    placeStone(row, col);
+  }
+
+  canvas.addEventListener('click', handleClick);
+  undoBtn.addEventListener('click', undoMove);
+  restartBtn.addEventListener('click', restartGame);
+
+  drawBoard();
+  updateUI();
+})();
+</script>
+</body>
+</html>
